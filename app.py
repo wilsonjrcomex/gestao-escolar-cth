@@ -466,27 +466,80 @@ with tabs[2]:
 # ==========================================
 with tabs[3]:
     if is_4_isolado or is_fechamento:
-        st.subheader("📈 Panorama de Notas < 7,0 (4ª Etapa Isolada) vs. Aprovação Anual (Meta 28 pts)")
-        st.info("ℹ️ Na 4ª etapa não houve aplicação de Recuperação Paralela e a regra da 'regressão' foi dispensada. O quadro abaixo compara os alunos com nota < 7,0 na 4ª etapa com os que realmente precisam de Recuperação Final (< 28 pontos no ano).")
+        st.subheader("📈 Panorama de Fechamento: 4ª Etapa Isolada vs. Meta Anual (28,0 Pontos)")
+        st.info("""
+        ℹ️ **Como ler este quadro (4 grupos mutuamente exclusivos que somam 100% dos alunos ativos da turma):**
+        1. **Aprovados Plenos:** Obtiveram nota $\ge 7,0$ na 4ª etapa **e** somaram $\ge 28,0$ pontos no ano (ou Parecer Descritivo).
+        2. **Salvos pelo Fim da Regressão (Dispensados):** Tiraram nota $< 7,0$ na 4ª etapa, **mas** já possuíam $\ge 28,0$ pontos acumulados (ou Relatório Anual) e foram **dispensados** da Recuperação Final.
+        3. **Rec. Final por Déficit Anterior:** Tiraram nota $\ge 7,0$ na 4ª etapa, **mas** somaram $< 28,0$ pontos por déficit acumulado da 1ª à 3ª etapa.
+        4. **Rec. Final com Nota < 7,0 na 4ª:** Tiraram nota $< 7,0$ na 4ª etapa **e** somaram $< 28,0$ pontos no ano.
+        """)
         
-        df_comp_turma = df_ativos.groupby('turma').agg(total_alunos=('aluno', 'nunique')).reset_index()
-        ab7 = df_ativos[df_ativos['abaixo7_4']].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'abaixo7_4'})
-        recf = df_ativos[df_ativos['em_rec_final']].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'em_rec_final'})
+        st_comp = df_ativos.groupby(['turma', 'aluno']).agg(
+            tem_abaixo7_4=('abaixo7_4', 'any'),
+            vai_rec_final=('em_rec_final', 'any'),
+            is_descritivo=('is_descritivo', 'first')
+        ).reset_index()
         
-        df_comp_turma = pd.merge(df_comp_turma, ab7, on='turma', how='left').fillna(0)
-        df_comp_turma = pd.merge(df_comp_turma, recf, on='turma', how='left').fillna(0)
-        df_comp_turma['aprov_sem_regressao'] = df_comp_turma['abaixo7_4'] - df_comp_turma['em_rec_final']
+        def classificar_cenario_tab4(row):
+            if row['is_descritivo'] or (not row['tem_abaixo7_4'] and not row['vai_rec_final']):
+                return 'c1_aprov_pleno'
+            elif row['tem_abaixo7_4'] and not row['vai_rec_final']:
+                return 'c2_salvos_regressao'
+            elif not row['tem_abaixo7_4'] and row['vai_rec_final']:
+                return 'c3_rf_deficit_anterior'
+            else:
+                return 'c4_rf_nota_baixa_4'
+                
+        st_comp['cenario'] = st_comp.apply(classificar_cenario_tab4, axis=1)
+        piv_comp = st_comp.pivot_table(index='turma', columns='cenario', values='aluno', aggfunc='count', fill_value=0).reset_index()
+        for col in ['c1_aprov_pleno', 'c2_salvos_regressao', 'c3_rf_deficit_anterior', 'c4_rf_nota_baixa_4']:
+            if col not in piv_comp.columns:
+                piv_comp[col] = 0
+                
+        piv_comp['total_alunos'] = piv_comp['c1_aprov_pleno'] + piv_comp['c2_salvos_regressao'] + piv_comp['c3_rf_deficit_anterior'] + piv_comp['c4_rf_nota_baixa_4']
+        piv_comp['total_abaixo7_4'] = piv_comp['c2_salvos_regressao'] + piv_comp['c4_rf_nota_baixa_4']
+        piv_comp['total_rec_final'] = piv_comp['c3_rf_deficit_anterior'] + piv_comp['c4_rf_nota_baixa_4']
         
+        cols_order = ['turma', 'total_alunos', 'c1_aprov_pleno', 'c2_salvos_regressao', 'c3_rf_deficit_anterior', 'c4_rf_nota_baixa_4', 'total_abaixo7_4', 'total_rec_final']
         st.dataframe(
-            df_comp_turma.rename(columns={
+            piv_comp[cols_order].rename(columns={
                 'turma': 'Turma',
                 'total_alunos': 'Alunos Ativos',
-                'abaixo7_4': 'Alunos com Nota < 7,0 na 4ª',
-                'em_rec_final': 'Vão para Rec. Final (< 28 pts)',
-                'aprov_sem_regressao': 'Dispensados (28+ pts / Inclusão)'
+                'c1_aprov_pleno': '1. Aprovados Plenos',
+                'c2_salvos_regressao': '2. Salvos Fim Regressão (Dispensados)',
+                'c3_rf_deficit_anterior': '3. Rec. Final (Déficit 1ª-3ª)',
+                'c4_rf_nota_baixa_4': '4. Rec. Final (Nota < 7 na 4ª)',
+                'total_abaixo7_4': 'Total Nota < 7,0 na 4ª (2+4)',
+                'total_rec_final': 'Total em Rec. Final (3+4)'
             }),
             hide_index=True, use_container_width=True
         )
+        
+        df_plot_comp = piv_comp.melt(
+            id_vars='turma',
+            value_vars=['c1_aprov_pleno', 'c2_salvos_regressao', 'c3_rf_deficit_anterior', 'c4_rf_nota_baixa_4'],
+            var_name='Cenário', value_name='Alunos'
+        )
+        mapa_nomes = {
+            'c1_aprov_pleno': '1. Aprovados Plenos (≥7 na 4ª e ≥28 pts)',
+            'c2_salvos_regressao': '2. Salvos pelo Fim da Regressão (<7 na 4ª, mas ≥28 pts)',
+            'c3_rf_deficit_anterior': '3. Rec. Final por Déficit Anterior (≥7 na 4ª, mas <28 pts)',
+            'c4_rf_nota_baixa_4': '4. Rec. Final com Nota <7 na 4ª (<7 na 4ª e <28 pts)'
+        }
+        df_plot_comp['Cenário'] = df_plot_comp['Cenário'].map(mapa_nomes)
+        fig_comp = px.bar(
+            df_plot_comp, x='turma', y='Alunos', color='Cenário',
+            text_auto=True, title="Distribuição dos Estudantes por Cenário de Fechamento Anual",
+            color_discrete_map={
+                '1. Aprovados Plenos (≥7 na 4ª e ≥28 pts)': '#10B981',
+                '2. Salvos pelo Fim da Regressão (<7 na 4ª, mas ≥28 pts)': '#3B82F6',
+                '3. Rec. Final por Déficit Anterior (≥7 na 4ª, mas <28 pts)': '#F59E0B',
+                '4. Rec. Final com Nota <7 na 4ª (<7 na 4ª e <28 pts)': '#EF4444'
+            }
+        )
+        fig_comp.update_layout(xaxis_title="", yaxis_title="Quantidade de Alunos", legend_title="")
+        st.plotly_chart(fig_comp, use_container_width=True)
     else:
         st.subheader(f"📈 Eficiência da Recuperação Paralela — {etapa_sel}")
         df_efic_turma = df_ativos.groupby('turma').agg(total_alunos=('aluno', 'nunique')).reset_index()
