@@ -96,23 +96,22 @@ def load_full_data():
     df['is_cancelada'] = df['aluno'].isin(ALUNOS_MATRICULA_CANCELADA)
     df['is_aprov_relatorio'] = df['aluno'].isin(ALUNOS_APROVADO_RELATORIO_ANUAL)
     
-    # Indicadores por etapa (média < 7.0)
+    # Indicadores de RP / Abaixo de 7,0 por etapa
     df['em_rp_1'] = (df['media_1'] < 7.0) & (df['media_1'].notna())
     df['em_rp_2'] = (df['media_2'] < 7.0) & (df['media_2'].notna())
     df['em_rp_3'] = (df['media_3'] < 7.0) & (df['media_3'].notna()) & (~df['is_cancelada']) & (~df['is_descritivo'])
-    # No 4º período: diagnóstico isolado de quem ficou abaixo de 7,0 (precisaria de RP pela regra padrão, sem RP aplicada)
-    df['abaixo7_4'] = (df['media_4'] < 7.0) & (df['media_4'].notna()) & (~df['is_cancelada']) & (~df['is_descritivo'])
+    df['em_rp_4'] = (df['media_4'] < 7.0) & (df['media_4'].notna()) & (~df['is_cancelada']) & (~df['is_descritivo'])
     
     # Recuperação (Etapas 1 a 3)
     df['recuperado_1'] = (df['media_1'] < 7.0) & (df['final_1'] >= 7.0)
     df['recuperado_2'] = (df['media_2'] < 7.0) & (df['final_2'] >= 7.0)
     df['recuperado_3'] = (df['media_3'] < 7.0) & (df['final_3'] >= 7.0) & (df['media_3'].notna())
-    df['recuperado_4'] = False # Não há RP no 4º período
+    df['recuperado_4'] = False # Sem RP aplicada no 4º período
     
     df['permaneceu_1'] = (df['media_1'] < 7.0) & (df['final_1'] < 7.0)
     df['permaneceu_2'] = (df['media_2'] < 7.0) & (df['final_2'] < 7.0)
     df['permaneceu_3'] = (df['media_3'] < 7.0) & (df['final_3'] < 7.0) & (df['media_3'].notna())
-    df['permaneceu_4'] = df['abaixo7_4']
+    df['permaneceu_4'] = df['em_rp_4']
     
     # Notas críticas (< 5.0)
     df['abaixo5_1'] = (df['final_1'] < 5.0) & (df['final_1'].notna())
@@ -121,7 +120,6 @@ def load_full_data():
     df['abaixo5_4'] = (df['final_4'] < 5.0) & (df['final_4'].notna()) & (~df['is_cancelada']) & (~df['is_descritivo'])
     
     # Fechamento Anual Pré-Recuperação Final (Meta 28 pontos, SEM regressão)
-    # Alunos com parecer descritivo, cancelados ou aprovados por relatório anual não vão para Recuperação Final
     df['aprovado_28pts'] = (df['total_pontos'] >= 28.0) | df['is_descritivo'] | df['is_aprov_relatorio']
     df['em_rec_final'] = (df['total_pontos'] < 28.0) & (~df['is_cancelada']) & (~df['is_descritivo']) & (~df['is_aprov_relatorio'])
     df['media_anual'] = df['total_pontos'] / 4.0
@@ -142,12 +140,12 @@ st.sidebar.markdown(f"""
 etapa_sel = st.sidebar.selectbox(
     "Selecione o Período / Visão de Análise",
     [
-        "4ª Etapa (Diagnóstico Isolado - Sem RP)",
-        "Fechamento Anual Pré-Rec. Final (Meta 28 pts)",
-        "Comparativo Geral (1ª a 4ª Etapa)",
+        "Comparativo Geral (1ª, 2ª, 3ª e 4ª Etapas)",
+        "4ª Etapa (Atual)",
         "3ª Etapa",
         "2ª Etapa",
-        "1ª Etapa"
+        "1ª Etapa",
+        "Fechamento Anual Pré-Rec. Final (Meta 28 pts)"
     ]
 )
 
@@ -169,34 +167,32 @@ if modalidade_sel == "Apenas Avaliação Adaptada (Inclusão)":
 elif modalidade_sel == "Apenas Avaliação Convencional":
     df_filtered = df_filtered[~df_filtered['is_adaptado']]
 
-is_4_isolado = (etapa_sel == "4ª Etapa (Diagnóstico Isolado - Sem RP)")
+is_comparativo = (etapa_sel == "Comparativo Geral (1ª, 2ª, 3ª e 4ª Etapas)")
 is_fechamento = (etapa_sel == "Fechamento Anual Pré-Rec. Final (Meta 28 pts)")
-is_comparativo = (etapa_sel == "Comparativo Geral (1ª a 4ª Etapa)")
+is_4_etapa = (etapa_sel == "4ª Etapa (Atual)")
 
-# Para 3ª, 4ª etapa e fechamento anual, alunos com matrícula cancelada no 3º período não entram nas métricas ativas
-if etapa_sel in ["4ª Etapa (Diagnóstico Isolado - Sem RP)", "Fechamento Anual Pré-Rec. Final (Meta 28 pts)", "3ª Etapa"]:
-    df_ativos = df_filtered[~df_filtered['is_cancelada']].copy()
-else:
-    df_ativos = df_filtered.copy()
+# Alunos ativos no 3º e 4º períodos (exclui as 3 matrículas canceladas no 3º período)
+df_ativos = df_filtered[~df_filtered['is_cancelada']].copy()
 
 if etapa_sel == "1ª Etapa":
     col_med_orig, col_final, col_em_rp, col_recup, col_perm, col_abaixo5 = 'media_1', 'final_1', 'em_rp_1', 'recuperado_1', 'permaneceu_1', 'abaixo5_1'
 elif etapa_sel == "2ª Etapa":
     col_med_orig, col_final, col_em_rp, col_recup, col_perm, col_abaixo5 = 'media_2', 'final_2', 'em_rp_2', 'recuperado_2', 'permaneceu_2', 'abaixo5_2'
 elif etapa_sel == "3ª Etapa":
-    col_med_orig, col_final, col_em_rp, col_em_rp_lbl, col_recup, col_perm, col_abaixo5 = 'media_3', 'final_3', 'em_rp_3', 'RP 3ª', 'recuperado_3', 'permaneceu_3', 'abaixo5_3'
+    col_med_orig, col_final, col_em_rp, col_recup, col_perm, col_abaixo5 = 'media_3', 'final_3', 'em_rp_3', 'recuperado_3', 'permaneceu_3', 'abaixo5_3'
 else:
-    col_med_orig, col_final, col_em_rp, col_recup, col_perm, col_abaixo5 = 'media_4', 'final_4', 'abaixo7_4', 'recuperado_4', 'permaneceu_4', 'abaixo5_4'
+    col_med_orig, col_final, col_em_rp, col_recup, col_perm, col_abaixo5 = 'media_4', 'final_4', 'em_rp_4', 'recuperado_4', 'permaneceu_4', 'abaixo5_4'
 
-# --- NAVEGAÇÃO PELAS 8 ABAS ANALÍTICAS DO PROJETO ---
+# --- NAVEGAÇÃO PELAS 9 ABAS ANALÍTICAS DO PROJETO ---
 tabs = st.tabs([
     "📊 Resumo Executivo",
     "🧭 Diagnóstico por Turma",
     "🌟 Acompanhamento Adaptado (Inclusão)",
-    "📈 Eficiência RP / Rec. Final",
+    "📈 Eficiência RP / Fechamento",
     "📚 Disciplinas por Turma",
     "⚠️ Alunos em Risco / Rec. Final",
     "🏆 Ranking Disciplinas",
+    "🏅 Destaques & Conselho de Classe",
     "👤 Análise por Aluno"
 ])
 
@@ -204,40 +200,88 @@ tabs = st.tabs([
 # ABA 1: 📊 Resumo Executivo
 # ==========================================
 with tabs[0]:
-    st.subheader(f"📊 Resumo Executivo — {etapa_sel}")
+    st.subheader(f"📊 Resumo Executivo do Desempenho dos Alunos — {etapa_sel}")
     
-    tot_alunos = df_ativos['aluno'].nunique()
+    tot_alunos_ativos = df_ativos['aluno'].nunique()
     tot_cancelados = df_filtered[df_filtered['is_cancelada']]['aluno'].nunique()
     tot_adaptados = df_ativos[df_ativos['is_adaptado']]['aluno'].nunique()
     tot_descritivos = df_ativos[df_ativos['is_descritivo']]['aluno'].nunique()
     tot_aprov_rel = df_ativos[df_ativos['is_aprov_relatorio']]['aluno'].nunique()
     
-    if is_4_isolado:
-        med_4_geral = df_ativos['media_4'].dropna().mean()
+    if is_comparativo:
+        med_1_geral = df_filtered['final_1'].dropna().mean()
+        med_2_geral = df_filtered['final_2'].dropna().mean()
         med_3_geral = df_ativos['final_3'].dropna().mean()
-        diff_4_3 = med_4_geral - med_3_geral
+        med_4_geral = df_ativos['final_4'].dropna().mean()
         
-        al_abaixo7_4 = df_ativos[df_ativos['abaixo7_4']]['aluno'].nunique()
-        al_pleno_4 = tot_alunos - al_abaixo7_4 - tot_descritivos
+        al_rp_1 = df_filtered[df_filtered['em_rp_1']]['aluno'].nunique()
+        al_rp_2 = df_filtered[df_filtered['em_rp_2']]['aluno'].nunique()
+        al_rp_3 = df_ativos[df_ativos['em_rp_3']]['aluno'].nunique()
+        al_rp_4 = df_ativos[df_ativos['em_rp_4']]['aluno'].nunique()
         
+        st_risk1 = df_filtered.groupby('aluno')['abaixo5_1'].sum()
+        st_risk2 = df_filtered.groupby('aluno')['abaixo5_2'].sum()
+        st_risk3 = df_ativos.groupby('aluno')['abaixo5_3'].sum()
         st_risk4 = df_ativos.groupby('aluno')['abaixo5_4'].sum()
+        al_risco_1 = (st_risk1 >= 3).sum()
+        al_risco_2 = (st_risk2 >= 3).sum()
+        al_risco_3 = (st_risk3 >= 3).sum()
         al_risco_4 = (st_risk4 >= 3).sum()
         
         c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("ALUNOS ATIVOS (4ª ETAPA)", tot_alunos, f"{tot_cancelados} matrículas canceladas")
-        c2.metric("MÉDIA ISOLADA (4ª ETAPA)", f"{med_4_geral:.2f}", f"{diff_4_3:+.2f} pts vs 3ª")
-        c3.metric("INCLUSÃO ESCOLAR", tot_adaptados, f"{tot_descritivos} por Parecer Descritivo")
-        c4.metric("ABAIXO DE 7,0 (4ª ETAPA)", al_abaixo7_4, f"{(al_abaixo7_4/max(tot_alunos,1))*100:.1f}% (sem RP aplicada)")
-        c5.metric("RENDIMENTO >= 7,0 PLENO", al_pleno_4, f"{(al_pleno_4/max(tot_alunos,1))*100:.1f}% em todas matérias")
-        c6.metric("ATENÇÃO CRÍTICA (< 5,0)", al_risco_4, "3+ disciplinas < 5,0 na 4ª")
+        c1.metric("ALUNOS ATIVOS", tot_alunos_ativos, f"{tot_adaptados} Inclusão | {tot_cancelados} canc.")
+        c2.metric("MÉDIA GERAL (1ª)", f"{med_1_geral:.2f}")
+        c3.metric("MÉDIA GERAL (2ª)", f"{med_2_geral:.2f}", f"{med_2_geral - med_1_geral:+.2f} vs 1ª")
+        c4.metric("MÉDIA GERAL (3ª)", f"{med_3_geral:.2f}", f"{med_3_geral - med_2_geral:+.2f} vs 2ª")
+        c5.metric("MÉDIA GERAL (4ª)", f"{med_4_geral:.2f}", f"{med_4_geral - med_3_geral:+.2f} vs 3ª")
+        c6.metric("ALUNOS < 7,0 (4ª)", al_rp_4, f"{al_rp_4 - al_rp_3:+} vs 3ª etapa", delta_color="inverse")
         
         st.markdown("---")
-        st.subheader("📝 Parecer Pedagógico Isolado — 4ª Etapa (Sem Recuperação Paralela)")
+        
+        # Gráfico de evolução comparativa das 4 etapas por turma
+        df_evol_turma = df_ativos.groupby('turma').agg(
+            Etapa_1=('final_1', 'mean'),
+            Etapa_2=('final_2', 'mean'),
+            Etapa_3=('final_3', 'mean'),
+            Etapa_4=('final_4', 'mean')
+        ).reset_index()
+        
+        df_evol_melt = df_evol_turma.melt(id_vars='turma', var_name='Etapa', value_name='Média')
+        df_evol_melt['Etapa'] = df_evol_melt['Etapa'].map({
+            'Etapa_1': '1ª Etapa', 'Etapa_2': '2ª Etapa', 'Etapa_3': '3ª Etapa', 'Etapa_4': '4ª Etapa (Sem RP)'
+        })
+        
+        col_ev1, col_ev2 = st.columns([3, 2])
+        with col_ev1:
+            fig_evol = px.bar(
+                df_evol_melt, x='turma', y='Média', color='Etapa', barmode='group',
+                text_auto='.2f', title="Evolução da Média Geral por Turma (1ª a 4ª Etapa)",
+                color_discrete_sequence=['#94A3B8', '#60A5FA', '#2563EB', '#0033CC']
+            )
+            fig_evol.update_layout(yaxis_range=[5.0, 10.0], xaxis_title="", yaxis_title="Média Geral")
+            st.plotly_chart(fig_evol, use_container_width=True)
+            
+        with col_ev2:
+            df_rp_evol = pd.DataFrame({
+                'Etapa': ['1ª Etapa', '2ª Etapa', '3ª Etapa', '4ª Etapa (Sem RP)'],
+                'Alunos Abaixo de 7,0': [al_rp_1, al_rp_2, al_rp_3, al_rp_4],
+                'Alunos em Risco (3+ < 5,0)': [al_risco_1, al_risco_2, al_risco_3, al_risco_4]
+            })
+            fig_rp_evol = px.line(
+                df_rp_evol, x='Etapa', y=['Alunos Abaixo de 7,0', 'Alunos em Risco (3+ < 5,0)'],
+                markers=True, text='value', title="Evolução de Alunos em RP / Atenção Crítica"
+            )
+            fig_rp_evol.update_traces(textposition="top center")
+            fig_rp_evol.update_layout(xaxis_title="", yaxis_title="Qtd. Alunos", legend_title="")
+            st.plotly_chart(fig_rp_evol, use_container_width=True)
+
+        st.markdown("---")
+        st.subheader("📝 Parecer Pedagógico Comparativo (1ª, 2ª, 3ª e 4ª Etapas)")
         st.markdown(f"""
-        * **Desempenho Isolado no 4º Período:** A média geral dos estudantes ativos na 4ª etapa situou-se em **{med_4_geral:.2f}** ({diff_4_3:+.2f} pontos em relação à 3ª etapa), considerando exclusivamente a média regular da etapa (sem aplicação de RP no 4º período).
-        * **Mapeamento Diagnóstico (Nota < 7,0 na 4ª Etapa):** **{al_abaixo7_4} estudantes** apresentaram média inferior a 7,0 em pelo menos uma disciplina neste período (público que demandaria RP pela regra convencional), enquanto **{al_pleno_4} estudantes** mantiveram notas $\ge 7,0$ em todas as disciplinas.
-        * **Regra Institucional CTH 2026 (Fim da Regressão):** Por decisão da gestão pedagógica, alunos que atingiram **28,0 pontos acumulados** no ano estão **aprovados diretamente**, mesmo com nota inferior a 7,0 na 4ª etapa.
-        * **Inclusão & Movimentação Cadastral:** A base ativa contempla **{tot_alunos} estudantes** (excluídas **{tot_cancelados} matrículas canceladas** a partir do 3º período), incluindo **{tot_adaptados} alunos atípicos** ({tot_descritivos} avaliados por Relatório Descritivo e {tot_aprov_rel} aprovado por Relatório Anual).
+        * **Evolução do Rendimento Geral:** As médias gerais dos estudantes ao longo do ano letivo situaram-se em **{med_1_geral:.2f}** (1ª Etapa), **{med_2_geral:.2f}** (2ª Etapa), **{med_3_geral:.2f}** (3ª Etapa) e **{med_4_geral:.2f}** (4ª Etapa isolada sem RP).
+        * **Comportamento da Recuperação Paralela / Notas < 7,0:** O número de estudantes com alguma disciplina abaixo da média 7,0 oscilou de **{al_rp_1}** (1ª etapa), **{al_rp_2}** (2ª etapa) e **{al_rp_3}** (3ª etapa) para **{al_rp_4}** na 4ª etapa.
+        * **Inclusão & Equidade Pedagógica:** A instituição acompanha **{tot_adaptados} estudantes atípicos ativos**, sendo **{tot_descritivos} com acompanhamento por Relatório Descritivo Docente** (sem notas no 3º e 4º períodos) e **{tot_aprov_rel} aprovado por Relatório Anual** (dispensado de Rec. Final).
+        * **Gestão de Risco Crítico:** O número de alunos com 3 ou mais disciplinas abaixo de 5,0 evoluiu de **{al_risco_1}** (1ª etapa), **{al_risco_2}** (2ª etapa) e **{al_risco_3}** (3ª etapa) para **{al_risco_4}** na 4ª etapa.
         """)
         
     elif is_fechamento:
@@ -245,90 +289,97 @@ with tabs[0]:
         pt_medio_anual = df_ativos[~df_ativos['is_descritivo']]['total_pontos'].dropna().mean()
         
         al_rec_final = df_ativos[df_ativos['em_rec_final']]['aluno'].nunique()
-        al_aprov_direto = tot_alunos - al_rec_final
+        al_aprov_direto = tot_alunos_ativos - al_rec_final
         
-        # Alunos que se beneficiaram do fim da regressão (total >= 28 em todas as matérias, mas tiveram nota < 7 na 4ª etapa)
         al_com_rec = set(df_ativos[df_ativos['em_rec_final']]['aluno'].unique())
-        al_abaixo7 = set(df_ativos[df_ativos['abaixo7_4']]['aluno'].unique())
+        al_abaixo7 = set(df_ativos[df_ativos['em_rp_4']]['aluno'].unique())
         beneficiados_sem_regressao = len(al_abaixo7 - al_com_rec)
         
         c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("ESTUDANTES ATIVOS", tot_alunos, f"{tot_cancelados} cancelamentos no 3º per.")
+        c1.metric("ESTUDANTES ATIVOS", tot_alunos_ativos, f"{tot_cancelados} cancelados no 3º per.")
         c2.metric("MÉDIA ANUAL GERAL", f"{med_anual_geral:.2f}", f"{pt_medio_anual:.1f} pts acumulados")
-        c3.metric("APROVADOS DIRETOS (28+ PTS)", al_aprov_direto, f"{(al_aprov_direto/max(tot_alunos,1))*100:.1f}% aprovados")
-        c4.metric("EM RECUPERAÇÃO FINAL", al_rec_final, f"{(al_rec_final/max(tot_alunos,1))*100:.1f}% (< 28,0 pts)")
-        c5.metric("BENEFICIADOS SEM REGRESSÃO", beneficiados_sem_regressao, "28+ pts mesmo com nota < 7 na 4ª")
+        c3.metric("APROVADOS DIRETOS (28+ PTS)", al_aprov_direto, f"{(al_aprov_direto/max(tot_alunos_ativos,1))*100:.1f}% aprovados")
+        c4.metric("EM RECUPERAÇÃO FINAL", al_rec_final, f"{(al_rec_final/max(tot_alunos_ativos,1))*100:.1f}% (< 28,0 pts)")
+        c5.metric("SALVOS FIM DA REGRESSÃO", beneficiados_sem_regressao, "28+ pts mesmo com nota < 7 na 4ª")
         c6.metric("INCLUSÃO ESCOLAR", tot_adaptados, f"{tot_descritivos} Parecer | {tot_aprov_rel} Rel. Anual")
         
         st.markdown("---")
         st.subheader("📝 Parecer Executivo de Fechamento Anual (Pré-Recuperação Final)")
         st.markdown(f"""
-        * **Consolidação Anual (4 Etapas):** Considerando os **{tot_alunos} estudantes ativos**, a média anual geral alcançou **{med_anual_geral:.2f}** (média de **{pt_medio_anual:.1f} pontos** acumulados por disciplina).
-        * **Aprovação Direta & Fim da Regressão:** **{al_aprov_direto} estudantes ({(al_aprov_direto/max(tot_alunos,1))*100:.1f}%)** alcançaram a aprovação direta (soma $\ge 28,0$ pontos em todas as disciplinas), incluindo **{beneficiados_sem_regressao} alunos** que apresentaram nota inferior a 7,0 na 4ª etapa mas já possuíam pontuação suficiente no acumulado anual.
-        * **Convocação para Recuperação Final:** **{al_rec_final} estudantes ({(al_rec_final/max(tot_alunos,1))*100:.1f}%)** não atingiram os 28,0 pontos em uma ou mais disciplinas e seguem para a etapa de **Recuperação Final**.
-        * **Inclusão & Equidade:** Os estudantes **Davi Lucca Alencar Garzon**, **Luara Tayla Barbosa da Silva** (6º Ano M) e **Ludison Rian Barbosa da Silva** (7º Ano M) são avaliados por **Relatório Descritivo Docente**, e o aluno **Antonio Lucas Barbosa da Silva** (9º Ano M) está **aprovado por Relatório Anual**, dispensado de recuperação final.
-        """)
-        
-    elif is_comparativo:
-        med_1_geral = df_filtered['final_1'].dropna().mean()
-        med_2_geral = df_filtered['final_2'].dropna().mean()
-        med_3_geral = df_ativos['final_3'].dropna().mean()
-        med_4_geral = df_ativos['media_4'].dropna().mean()
-        
-        al_rp_1 = df_filtered[df_filtered['em_rp_1']]['aluno'].nunique()
-        al_rp_2 = df_filtered[df_filtered['em_rp_2']]['aluno'].nunique()
-        al_rp_3 = df_ativos[df_ativos['em_rp_3']]['aluno'].nunique()
-        al_ab7_4 = df_ativos[df_ativos['abaixo7_4']]['aluno'].nunique()
-        
-        c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("ALUNOS ATIVOS", tot_alunos, f"{tot_adaptados} Inclusão")
-        c2.metric("MÉDIA FINAL (1ª)", f"{med_1_geral:.2f}")
-        c3.metric("MÉDIA FINAL (2ª)", f"{med_2_geral:.2f}", f"{med_2_geral - med_1_geral:+.2f} vs 1ª")
-        c4.metric("MÉDIA FINAL (3ª)", f"{med_3_geral:.2f}", f"{med_3_geral - med_2_geral:+.2f} vs 2ª")
-        c5.metric("MÉDIA ISOLADA (4ª)", f"{med_4_geral:.2f}", f"{med_4_geral - med_3_geral:+.2f} vs 3ª")
-        c6.metric("ALUNOS < 7,0 (4ª)", al_ab7_4, f"{al_ab7_4 - al_rp_3:+} vs RP 3ª", delta_color="inverse")
-        
-        st.markdown("---")
-        st.subheader("📝 Parecer Pedagógico Comparativo (1ª, 2ª, 3ª e 4ª Etapas)")
-        st.markdown(f"""
-        * **Trajetória das Médias Gerais:** O rendimento médio global evoluiu de **{med_1_geral:.2f}** (1ª Etapa) para **{med_2_geral:.2f}** (2ª Etapa), **{med_3_geral:.2f}** (3ª Etapa) e **{med_4_geral:.2f}** (4ª Etapa isolada sem RP).
-        * **Incidência de Notas Abaixo de 7,0:** O número de estudantes com alguma disciplina abaixo da média 7,0 variou de **{al_rp_1}** (1ª etapa), **{al_rp_2}** (2ª etapa) e **{al_rp_3}** (3ª etapa) para **{al_ab7_4}** na 4ª etapa (sem RP).
-        * **Saneamento e Fidedignidade:** A base contempla a exclusão das 3 matrículas canceladas no 3º período e a proteção integral dos alunos da inclusão.
+        * **Consolidação Anual (4 Etapas):** Considerando os **{tot_alunos_ativos} estudantes ativos**, a média anual geral alcançou **{med_anual_geral:.2f}** (média de **{pt_medio_anual:.1f} pontos** acumulados por disciplina).
+        * **Aprovação Direta & Fim da Regressão:** **{al_aprov_direto} estudantes ({(al_aprov_direto/max(tot_alunos_ativos,1))*100:.1f}%)** alcançaram a aprovação direta (soma $\ge 28,0$ pontos em todas as disciplinas), incluindo **{beneficiados_sem_regressao} alunos** que apresentaram nota inferior a 7,0 na 4ª etapa mas já possuíam pontuação suficiente no acumulado anual.
+        * **Convocação para Recuperação Final:** **{al_rec_final} estudantes ({(al_rec_final/max(tot_alunos_ativos,1))*100:.1f}%)** não atingiram os 28,0 pontos em uma ou mais disciplinas e seguem para a **Recuperação Final**.
         """)
     else:
-        med_orig_geral = df_ativos[col_med_orig].dropna().mean()
-        med_fin_geral = df_ativos[col_final].dropna().mean()
+        df_base_etapa = df_ativos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else df_filtered
+        tot_al_et = df_base_etapa['aluno'].nunique()
+        med_orig_geral = df_base_etapa[col_med_orig].dropna().mean()
+        med_fin_geral = df_base_etapa[col_final].dropna().mean()
         ganho_medio = med_fin_geral - med_orig_geral
         
-        al_rp = df_ativos[df_ativos[col_em_rp]]['aluno'].nunique()
-        al_sem_rp = tot_alunos - al_rp - (tot_descritivos if etapa_sel == "3ª Etapa" else 0)
+        al_rp = df_base_etapa[df_base_etapa[col_em_rp]]['aluno'].nunique()
+        al_sem_rp = tot_al_et - al_rp - (tot_descritivos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else 0)
         
-        st_risk = df_ativos.groupby('aluno')[col_abaixo5].sum()
+        st_risk = df_base_etapa.groupby('aluno')[col_abaixo5].sum()
         al_risco = (st_risk >= 3).sum()
 
         c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("TOTAL DE ALUNOS", tot_alunos, f"{tot_adaptados} Inclusão")
-        c2.metric("MÉDIA ORIGINAL", f"{med_orig_geral:.2f}", "antes da RP")
-        c3.metric("MÉDIA FINAL", f"{med_fin_geral:.2f}", f"{ganho_medio:+.2f} ganho")
-        c4.metric("ALUNOS COM RP", al_rp, f"{(al_rp/max(tot_alunos,1))*100:.1f}% do total")
-        c5.metric("ALUNOS SEM RP", al_sem_rp, f"{(al_sem_rp/max(tot_alunos,1))*100:.1f}% aprovação direta")
+        c1.metric("TOTAL DE ALUNOS", tot_al_et, f"{tot_adaptados} Inclusão")
+        c2.metric("MÉDIA ORIGINAL", f"{med_orig_geral:.2f}", "sem RP na 4ª" if is_4_etapa else "antes da RP")
+        c3.metric("MÉDIA FINAL", f"{med_fin_geral:.2f}", "sem RP na 4ª" if is_4_etapa else f"{ganho_medio:+.2f} ganho")
+        c4.metric("ALUNOS < 7,0 (RP)", al_rp, f"{(al_rp/max(tot_al_et,1))*100:.1f}% do total")
+        c5.metric("APROVAÇÃO DIRETA (>= 7,0)", al_sem_rp, f"{(al_sem_rp/max(tot_al_et,1))*100:.1f}% pleno na etapa")
         c6.metric("ALUNOS EM RISCO", al_risco, "3+ disciplinas < 5,0")
 
         st.markdown("---")
         st.subheader(f"📝 Parecer Pedagógico Executivo — {etapa_sel}")
         st.markdown(f"""
-        * **Desempenho Geral dos Alunos:** A média original no período situou-se em **{med_orig_geral:.2f}**, alcançando **{med_fin_geral:.2f}** após as ações pedagógicas de Recuperação Paralela.
-        * **Aprovação Direta:** **{al_sem_rp} alunos** obtiveram rendimento regular pleno em todas as disciplinas sem necessidade de RP.
-        * **Atenção Pedagógica Especial:** **{al_risco} alunos** demandam monitoramento intensivo por apresentarem média final inferior a 5,0 em 3 ou mais disciplinas.
+        * **Desempenho Geral dos Alunos:** A média na etapa situou-se em **{med_fin_geral:.2f}**.
+        * **Rendimento Pleno na Etapa:** **{al_sem_rp} alunos** obtiveram nota $\ge 7,0$ em todas as disciplinas neste período.
+        * **Atenção Pedagógica Especial:** **{al_risco} alunos** demandam monitoramento intensivo por apresentarem nota inferior a 5,0 em 3 ou mais disciplinas.
         """)
 
 # ==========================================
 # ABA 2: 🧭 Diagnóstico por Turma
 # ==========================================
 with tabs[1]:
-    st.subheader(f"🧭 Diagnóstico por Turma — {etapa_sel}")
+    st.subheader(f"🧭 Diagnóstico por Turma — Rendimento dos Alunos ({etapa_sel})")
     
-    if is_fechamento:
+    if is_comparativo:
+        df_diag_comp = df_ativos.groupby('turma').agg(
+            alunos=('aluno', 'nunique'),
+            m1=('final_1', 'mean'),
+            m2=('final_2', 'mean'),
+            m3=('final_3', 'mean'),
+            m4=('final_4', 'mean'),
+            pts=('total_pontos', 'mean')
+        ).reset_index()
+        df_diag_comp['evol_4_1'] = df_diag_comp['m4'] - df_diag_comp['m1']
+        
+        col_d1, col_d2 = st.columns([3, 2])
+        with col_d1:
+            st.dataframe(
+                df_diag_comp.rename(columns={
+                    'turma': 'Turma', 'alunos': 'Alunos Ativos',
+                    'm1': 'Média 1ª', 'm2': 'Média 2ª', 'm3': 'Média 3ª', 'm4': 'Média 4ª',
+                    'evol_4_1': 'Evolução (4ª - 1ª)', 'pts': 'Média Pontos (4 Etapas)'
+                }).style.format({
+                    'Média 1ª': '{:.2f}', 'Média 2ª': '{:.2f}', 'Média 3ª': '{:.2f}', 'Média 4ª': '{:.2f}',
+                    'Evolução (4ª - 1ª)': '{:+.2f}', 'Média Pontos (4 Etapas)': '{:.2f}'
+                }),
+                hide_index=True, use_container_width=True
+            )
+        with col_d2:
+            df_m_turma = df_diag_comp.melt(id_vars='turma', value_vars=['m1', 'm2', 'm3', 'm4'], var_name='Etapa', value_name='Média')
+            df_m_turma['Etapa'] = df_m_turma['Etapa'].map({'m1': '1ª', 'm2': '2ª', 'm3': '3ª', 'm4': '4ª'})
+            fig_t_line = px.line(
+                df_m_turma, x='Etapa', y='Média', color='turma', markers=True,
+                title="Curva de Evolução das Médias por Turma (1ª a 4ª)"
+            )
+            fig_t_line.update_layout(yaxis_range=[6.5, 9.5], xaxis_title="Etapa", yaxis_title="Média", legend_title="Turma")
+            st.plotly_chart(fig_t_line, use_container_width=True)
+            
+    elif is_fechamento:
         df_diag_turma = df_ativos.groupby('turma').agg(
             alunos=('aluno', 'nunique'),
             pontos_medios=('total_pontos', 'mean'),
@@ -361,45 +412,35 @@ with tabs[1]:
             fig_diag.update_layout(showlegend=False, yaxis_title="% Aprovação Direta", xaxis_title="")
             st.plotly_chart(fig_diag, use_container_width=True)
     else:
-        col_m1 = 'media_3' if is_4_isolado else (col_med_orig if not is_comparativo else 'final_1')
-        col_m2 = 'media_4' if is_4_isolado else (col_final if not is_comparativo else 'final_4')
-        col_flag = 'abaixo7_4' if (is_4_isolado or is_comparativo) else col_em_rp
-        
-        df_diag_turma = df_ativos.groupby('turma').agg(
+        df_base_etapa = df_ativos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else df_filtered
+        df_diag_turma = df_base_etapa.groupby('turma').agg(
             alunos=('aluno', 'nunique'),
-            media_ref=(col_m1, 'mean'),
-            media_atual=(col_m2, 'mean')
+            media_original=(col_med_orig, 'mean'),
+            media_final=(col_final, 'mean')
         ).reset_index()
-        
-        al_rp_turma = df_ativos[df_ativos[col_flag]].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'alunos_flag'})
+        al_rp_turma = df_base_etapa[df_base_etapa[col_em_rp]].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'alunos_em_rp'})
         df_diag_turma = pd.merge(df_diag_turma, al_rp_turma, on='turma', how='left').fillna(0)
-        df_diag_turma['pct_flag'] = (df_diag_turma['alunos_flag'] / df_diag_turma['alunos']) * 100
-        
-        lbl_m1 = 'Média 3ª Etapa' if is_4_isolado else ('Média 1ª Etapa' if is_comparativo else 'Média Original')
-        lbl_m2 = 'Média 4ª Etapa (Isolada)' if is_4_isolado else ('Média 4ª Etapa' if is_comparativo else 'Média Final')
-        lbl_fl = 'Alunos < 7,0 (4ª Etapa)' if (is_4_isolado or is_comparativo) else 'Alunos em RP'
-        lbl_pct = '% Abaixo de 7,0' if (is_4_isolado or is_comparativo) else '% Alunos em RP'
+        df_diag_turma['pct_alunos_rp'] = (df_diag_turma['alunos_em_rp'] / df_diag_turma['alunos']) * 100
         
         col_diag1, col_diag2 = st.columns([3, 2])
         with col_diag1:
             st.dataframe(
                 df_diag_turma.rename(columns={
-                    'turma': 'Turma', 'alunos': 'Alunos Ativos',
-                    'media_ref': lbl_m1, 'media_atual': lbl_m2,
-                    'alunos_flag': lbl_fl, 'pct_flag': lbl_pct
+                    'turma': 'Turma', 'alunos': 'Total Alunos',
+                    'media_original': 'Média Original', 'media_final': 'Média Final',
+                    'alunos_em_rp': 'Alunos < 7,0', 'pct_alunos_rp': '% Alunos < 7,0'
                 }).style.format({
-                    lbl_m1: '{:.2f}', lbl_m2: '{:.2f}', lbl_pct: '{:.1f}%'
+                    'Média Original': '{:.2f}', 'Média Final': '{:.2f}', '% Alunos < 7,0': '{:.1f}%'
                 }),
                 hide_index=True, use_container_width=True
             )
         with col_diag2:
             fig_diag = px.bar(
-                df_diag_turma, x='turma', y='media_atual',
-                text_auto='.2f',
-                title=f"{lbl_m2} por Turma",
-                color='media_atual', color_continuous_scale='Blues'
+                df_diag_turma, x='turma', y='media_final',
+                text_auto='.2f', title="Média Geral dos Alunos por Turma",
+                color='media_final', color_continuous_scale='Blues'
             )
-            fig_diag.update_layout(showlegend=False, yaxis_title=lbl_m2, xaxis_title="")
+            fig_diag.update_layout(showlegend=False, yaxis_title="Média Final", xaxis_title="")
             st.plotly_chart(fig_diag, use_container_width=True)
 
 # ==========================================
@@ -407,7 +448,7 @@ with tabs[1]:
 # ==========================================
 with tabs[2]:
     st.subheader("🌟 Painel Integrado de Acompanhamento Pedagógico Adaptado (Inclusão)")
-    st.caption("Visão focada na equidade educacional e no desempenho dos estudantes da inclusão")
+    st.caption("Visão focada na equidade educacional e no desempenho dos estudantes da inclusão nas 4 etapas")
     
     df_adaptados = df_boletim_full[df_boletim_full['is_adaptado']].copy()
     df_adaptados_ativos = df_adaptados[~df_adaptados['is_cancelada']].copy()
@@ -417,7 +458,7 @@ with tabs[2]:
     ca2.metric("MÉDIA (1ª ETAPA)", f"{df_adaptados['final_1'].dropna().mean():.2f}")
     ca3.metric("MÉDIA (2ª ETAPA)", f"{df_adaptados['final_2'].dropna().mean():.2f}")
     ca4.metric("MÉDIA (3ª ETAPA)", f"{df_adaptados_ativos['final_3'].dropna().mean():.2f}")
-    ca5.metric("MÉDIA (4ª ETAPA)", f"{df_adaptados_ativos['media_4'].dropna().mean():.2f}")
+    ca5.metric("MÉDIA (4ª ETAPA)", f"{df_adaptados_ativos['final_4'].dropna().mean():.2f}")
     
     st.markdown("---")
     
@@ -433,7 +474,7 @@ with tabs[2]:
         media_1=('final_1', 'mean'),
         media_2=('final_2', 'mean'),
         media_3=('final_3', 'mean'),
-        media_4=('media_4', 'mean')
+        media_4=('final_4', 'mean')
     ).reset_index()
     
     col_ad1, col_ad2 = st.columns([3, 2])
@@ -462,10 +503,10 @@ with tabs[2]:
         st.plotly_chart(fig_adapt_bar, use_container_width=True)
 
 # ==========================================
-# ABA 4: 📈 Eficiência RP / Rec. Final
+# ABA 4: 📈 Eficiência RP / Fechamento
 # ==========================================
 with tabs[3]:
-    if is_4_isolado or is_fechamento:
+    if is_comparativo or is_fechamento or is_4_etapa:
         st.subheader("📈 Panorama de Fechamento: 4ª Etapa Isolada vs. Meta Anual (28,0 Pontos)")
         st.info("""
         ℹ️ **Como ler este quadro (4 grupos mutuamente exclusivos que somam 100% dos alunos ativos da turma):**
@@ -476,7 +517,7 @@ with tabs[3]:
         """)
         
         st_comp = df_ativos.groupby(['turma', 'aluno']).agg(
-            tem_abaixo7_4=('abaixo7_4', 'any'),
+            tem_abaixo7_4=('em_rp_4', 'any'),
             vai_rec_final=('em_rec_final', 'any'),
             is_descritivo=('is_descritivo', 'first')
         ).reset_index()
@@ -542,10 +583,11 @@ with tabs[3]:
         st.plotly_chart(fig_comp, use_container_width=True)
     else:
         st.subheader(f"📈 Eficiência da Recuperação Paralela — {etapa_sel}")
-        df_efic_turma = df_ativos.groupby('turma').agg(total_alunos=('aluno', 'nunique')).reset_index()
-        al_rp = df_ativos[df_ativos[col_em_rp]].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'alunos_rp'})
+        df_base_etapa = df_ativos if etapa_sel == "3ª Etapa" else df_filtered
+        df_efic_turma = df_base_etapa.groupby('turma').agg(total_alunos=('aluno', 'nunique')).reset_index()
+        al_rp = df_base_etapa[df_base_etapa[col_em_rp]].groupby('turma')['aluno'].nunique().reset_index().rename(columns={'aluno': 'alunos_rp'})
         
-        al_rec = df_ativos.groupby(['turma', 'aluno']).agg(
+        al_rec = df_base_etapa.groupby(['turma', 'aluno']).agg(
             tot_rp=(col_em_rp, 'sum'),
             perm=(col_perm, 'sum')
         ).reset_index()
@@ -580,7 +622,28 @@ with tabs[3]:
 with tabs[4]:
     st.subheader(f"📚 Desempenho por Disciplina e Turma ({etapa_sel})")
     
-    if is_fechamento:
+    if is_comparativo:
+        df_disc_turma = df_ativos.groupby(['turma', 'disciplina']).agg(
+            alunos=('aluno', 'nunique'),
+            m1=('final_1', 'mean'),
+            m2=('final_2', 'mean'),
+            m3=('final_3', 'mean'),
+            m4=('final_4', 'mean'),
+            pts=('total_pontos', 'mean'),
+            rec_final=('em_rec_final', 'sum')
+        ).reset_index()
+        st.dataframe(
+            df_disc_turma.rename(columns={
+                'turma': 'Turma', 'disciplina': 'Disciplina', 'alunos': 'Alunos Ativos',
+                'm1': 'Média 1ª', 'm2': 'Média 2ª', 'm3': 'Média 3ª', 'm4': 'Média 4ª',
+                'pts': 'Média Pontos', 'rec_final': 'Em Rec. Final'
+            }).style.format({
+                'Média 1ª': '{:.2f}', 'Média 2ª': '{:.2f}', 'Média 3ª': '{:.2f}', 'Média 4ª': '{:.2f}',
+                'Média Pontos': '{:.2f}'
+            }),
+            hide_index=True, use_container_width=True
+        )
+    elif is_fechamento:
         df_disc_turma = df_ativos.groupby(['turma', 'disciplina']).agg(
             alunos=('aluno', 'nunique'),
             pontos_medios=('total_pontos', 'mean'),
@@ -599,25 +662,22 @@ with tabs[4]:
             hide_index=True, use_container_width=True
         )
     else:
-        col_flag = 'abaixo7_4' if (is_4_isolado or is_comparativo) else col_em_rp
-        df_disc_turma = df_ativos.groupby(['turma', 'disciplina']).agg(
+        df_base_etapa = df_ativos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else df_filtered
+        df_disc_turma = df_base_etapa.groupby(['turma', 'disciplina']).agg(
             alunos=('aluno', 'nunique'),
-            media_original=(col_med_orig if not is_comparativo else 'media_1', 'mean'),
-            media_final=(col_final if not is_comparativo else 'media_4', 'mean'),
-            alunos_flag=(col_flag, 'sum')
+            media_original=(col_med_orig, 'mean'),
+            media_final=(col_final, 'mean'),
+            alunos_rp=(col_em_rp, 'sum')
         ).reset_index()
-        df_disc_turma['pct_flag'] = (df_disc_turma['alunos_flag'] / df_disc_turma['alunos']) * 100
-        
-        lbl_fl = 'Alunos < 7,0' if (is_4_isolado or is_comparativo) else 'Alunos em RP'
-        lbl_pct = '% < 7,0' if (is_4_isolado or is_comparativo) else '% Alunos RP'
+        df_disc_turma['pct_alunos_rp'] = (df_disc_turma['alunos_rp'] / df_disc_turma['alunos']) * 100
         
         st.dataframe(
             df_disc_turma.rename(columns={
-                'turma': 'Turma', 'disciplina': 'Disciplina', 'alunos': 'Alunos Ativos',
+                'turma': 'Turma', 'disciplina': 'Disciplina', 'alunos': 'Total Alunos',
                 'media_original': 'Média Orig.', 'media_final': 'Média Final',
-                'alunos_flag': lbl_fl, 'pct_flag': lbl_pct
+                'alunos_rp': 'Alunos < 7,0', 'pct_alunos_rp': '% Alunos < 7,0'
             }).style.format({
-                'Média Orig.': '{:.2f}', 'Média Final': '{:.2f}', lbl_pct: '{:.1f}%'
+                'Média Orig.': '{:.2f}', 'Média Final': '{:.2f}', '% Alunos < 7,0': '{:.1f}%'
             }),
             hide_index=True, use_container_width=True
         )
@@ -626,8 +686,8 @@ with tabs[4]:
 # ABA 6: ⚠️ Alunos em Risco / Rec. Final
 # ==========================================
 with tabs[5]:
-    if is_fechamento:
-        st.subheader("⚠️ Convocação para Recuperação Final (< 28,0 Pontos Acumulados)")
+    if is_fechamento or is_comparativo:
+        st.subheader("⚠️ Convocação para Recuperação Final (< 28,0 Pontos Acumulados nas 4 Etapas)")
         st.caption("Exclui alunos com matrícula cancelada, avaliação por parecer descritivo e o aluno Antonio Lucas Barbosa (aprovado por relatório anual).")
         
         df_rf = df_ativos[df_ativos['em_rec_final']].copy()
@@ -655,10 +715,11 @@ with tabs[5]:
         else:
             st.success("🎉 Nenhum estudante em Recuperação Final para os filtros selecionados!")
     else:
-        st.subheader(f"⚠️ Alunos em Atenção Pedagógica Crítica — {etapa_sel}")
+        st.subheader(f"⚠️ Alunos em Risco Pedagógico Crítico — {etapa_sel}")
         st.caption("Critério: Estudantes ativos com 3 ou mais disciplinas com nota abaixo de 5,0 no período selecionado")
         
-        st_risco = df_ativos.groupby(['aluno', 'turma', 'tipo_avaliacao']).agg(
+        df_base_etapa = df_ativos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else df_filtered
+        st_risco = df_base_etapa.groupby(['aluno', 'turma', 'tipo_avaliacao']).agg(
             disciplinas_abaixo5=(col_abaixo5, 'sum'),
             media_final=(col_final, 'mean')
         ).reset_index()
@@ -686,10 +747,14 @@ with tabs[5]:
 # ABA 7: 🏆 Ranking Disciplinas
 # ==========================================
 with tabs[6]:
-    if is_fechamento:
-        st.subheader("🏆 Ranking de Disciplinas por Incidência de Recuperação Final (< 28 pts)")
+    if is_fechamento or is_comparativo:
+        st.subheader("🏆 Ranking de Disciplinas por Incidência de Recuperação Final (< 28 pts no Ano)")
         df_rank_disc = df_ativos.groupby('disciplina').agg(
             alunos=('aluno', 'nunique'),
+            m1=('final_1', 'mean'),
+            m2=('final_2', 'mean'),
+            m3=('final_3', 'mean'),
+            m4=('final_4', 'mean'),
             media_anual=('media_anual', 'mean'),
             em_rec_final=('em_rec_final', 'sum')
         ).reset_index()
@@ -702,8 +767,12 @@ with tabs[6]:
             st.dataframe(
                 df_rank_disc.rename(columns={
                     'disciplina': 'Disciplina', 'alunos': 'Alunos Ativos',
+                    'm1': 'Média 1ª', 'm2': 'Média 2ª', 'm3': 'Média 3ª', 'm4': 'Média 4ª',
                     'media_anual': 'Média Anual', 'em_rec_final': 'Em Rec. Final', 'pct_rec': '% Rec. Final'
-                }).style.format({'Média Anual': '{:.2f}', '% Rec. Final': '{:.1f}%'}),
+                }).style.format({
+                    'Média 1ª': '{:.2f}', 'Média 2ª': '{:.2f}', 'Média 3ª': '{:.2f}', 'Média 4ª': '{:.2f}',
+                    'Média Anual': '{:.2f}', '% Rec. Final': '{:.1f}%'
+                }),
                 use_container_width=True
             )
         with col_rk2:
@@ -716,44 +785,120 @@ with tabs[6]:
             fig_rank_bar.update_layout(showlegend=False, xaxis_title="% em Rec. Final", yaxis_title="")
             st.plotly_chart(fig_rank_bar, use_container_width=True)
     else:
-        col_flag = 'abaixo7_4' if (is_4_isolado or is_comparativo) else col_em_rp
-        lbl_fl = 'Alunos < 7,0 (4ª)' if (is_4_isolado or is_comparativo) else 'Alunos em RP'
-        lbl_pct = '% < 7,0' if (is_4_isolado or is_comparativo) else '% Alunos RP'
-        
-        st.subheader(f"🏆 Ranking de Disciplinas por Incidência de Notas < 7,0 ({etapa_sel})")
-        df_rank_disc = df_ativos.groupby('disciplina').agg(
+        st.subheader(f"🏆 Ranking de Disciplinas por Incidência de Notas < 7,0 — {etapa_sel}")
+        df_base_etapa = df_ativos if etapa_sel in ["3ª Etapa", "4ª Etapa (Atual)"] else df_filtered
+        df_rank_disc = df_base_etapa.groupby('disciplina').agg(
             alunos=('aluno', 'nunique'),
             media_final=(col_final, 'mean'),
-            alunos_flag=(col_flag, 'sum')
+            alunos_rp=(col_em_rp, 'sum')
         ).reset_index()
         
-        df_rank_disc['pct_flag'] = (df_rank_disc['alunos_flag'] / df_rank_disc['alunos']) * 100
-        df_rank_disc = df_rank_disc.sort_values(by='pct_flag', ascending=False).reset_index(drop=True)
+        df_rank_disc['pct_alunos_rp'] = (df_rank_disc['alunos_rp'] / df_rank_disc['alunos']) * 100
+        df_rank_disc = df_rank_disc.sort_values(by='pct_alunos_rp', ascending=False).reset_index(drop=True)
         df_rank_disc.index = df_rank_disc.index + 1
         
         col_rk1, col_rk2 = st.columns([3, 2])
         with col_rk1:
             st.dataframe(
                 df_rank_disc.rename(columns={
-                    'disciplina': 'Disciplina', 'alunos': 'Alunos Ativos',
-                    'media_final': 'Média Final', 'alunos_flag': lbl_fl, 'pct_flag': lbl_pct
-                }).style.format({'Média Final': '{:.2f}', lbl_pct: '{:.1f}%'}),
+                    'disciplina': 'Disciplina', 'alunos': 'Total Alunos',
+                    'media_final': 'Média Final', 'alunos_rp': 'Alunos < 7,0', 'pct_alunos_rp': '% Alunos < 7,0'
+                }).style.format({'Média Final': '{:.2f}', '% Alunos < 7,0': '{:.1f}%'}),
                 use_container_width=True
             )
         with col_rk2:
             fig_rank_bar = px.bar(
-                df_rank_disc.sort_values(by='pct_flag', ascending=True),
-                y='disciplina', x='pct_flag', orientation='h',
-                text_auto='.1f', title=f"{lbl_pct} por Disciplina",
-                color='pct_flag', color_continuous_scale='Reds'
+                df_rank_disc.sort_values(by='pct_alunos_rp', ascending=True),
+                y='disciplina', x='pct_alunos_rp', orientation='h',
+                text_auto='.1f', title="% de Alunos < 7,0 por Disciplina",
+                color='pct_alunos_rp', color_continuous_scale='Reds'
             )
-            fig_rank_bar.update_layout(showlegend=False, xaxis_title=lbl_pct, yaxis_title="")
+            fig_rank_bar.update_layout(showlegend=False, xaxis_title="% de Alunos < 7,0", yaxis_title="")
             st.plotly_chart(fig_rank_bar, use_container_width=True)
 
 # ==========================================
-# ABA 8: 👤 Análise por Aluno (Individual)
+# ABA 8: 🏅 Destaques & Conselho de Classe
 # ==========================================
 with tabs[7]:
+    st.subheader("🏅 Painel do Conselho de Classe — Destaques Anuais & Acompanhamento Contínuo (4 Etapas)")
+    st.caption("Mapeamento longitudinal das 4 etapas letivas para apoio direto ao Conselho de Classe")
+    
+    df_conselho = df_ativos[~df_ativos['is_descritivo']].copy()
+    
+    st_cons = df_conselho.groupby(['turma', 'aluno', 'tipo_avaliacao']).agg(
+        rp1=('em_rp_1', 'sum'),
+        rp2=('em_rp_2', 'sum'),
+        rp3=('em_rp_3', 'sum'),
+        rp4=('em_rp_4', 'sum'),
+        med1=('final_1', 'mean'),
+        med2=('final_2', 'mean'),
+        med3=('final_3', 'mean'),
+        med4=('final_4', 'mean'),
+        media_anual=('media_anual', 'mean'),
+        rec_final_qtd=('em_rec_final', 'sum')
+    ).reset_index()
+    
+    df_destaques = st_cons[
+        (st_cons['rp1'] == 0) & (st_cons['rp2'] == 0) & (st_cons['rp3'] == 0) & (st_cons['rp4'] == 0)
+    ].sort_values(by=['turma', 'media_anual'], ascending=[True, False]).reset_index(drop=True)
+    
+    df_todas_etapas = st_cons[
+        (st_cons['rp1'] > 0) & (st_cons['rp2'] > 0) & (st_cons['rp3'] > 0) & (st_cons['rp4'] > 0)
+    ].sort_values(by=['turma', 'media_anual'], ascending=[True, True]).reset_index(drop=True)
+    
+    cc1, cc2, cc3 = st.columns(3)
+    cc1.metric("🏅 ALUNOS DESTAQUES (0 RP NO ANO)", len(df_destaques), "média >= 7,0 em tudo nas 4 etapas")
+    cc2.metric("📌 RP EM TODAS AS 4 ETAPAS", len(df_todas_etapas), "recorrência nas 4 etapas")
+    cc3.metric("DESSES, VÃO PARA REC. FINAL", (df_todas_etapas['rec_final_qtd'] > 0).sum(), f"{(df_todas_etapas['rec_final_qtd'] == 0).sum()} já atingiram 28+ pts")
+    
+    st.markdown("---")
+    
+    st.markdown("### 🏅 1. Estudantes Destaques — Zero Recuperação em Todas as 4 Etapas")
+    st.success("Estudantes que mantiveram nota igual ou superior a 7,0 em **todas as disciplinas** ao longo das **4 etapas letivas** (sem nenhuma RP no ano).")
+    if not df_destaques.empty:
+        df_destaques.index = df_destaques.index + 1
+        st.dataframe(
+            df_destaques[['turma', 'aluno', 'tipo_avaliacao', 'med1', 'med2', 'med3', 'med4', 'media_anual']].rename(columns={
+                'turma': 'Turma', 'aluno': 'Estudante Destaque', 'tipo_avaliacao': 'Modalidade',
+                'med1': 'Média 1ª', 'med2': 'Média 2ª', 'med3': 'Média 3ª', 'med4': 'Média 4ª',
+                'media_anual': 'Média Geral Anual'
+            }).style.format({
+                'Média 1ª': '{:.2f}', 'Média 2ª': '{:.2f}', 'Média 3ª': '{:.2f}',
+                'Média 4ª': '{:.2f}', 'Média Geral Anual': '{:.2f}'
+            }),
+            use_container_width=True
+        )
+    else:
+        st.info("Nenhum estudante com zero RP nas 4 etapas para o filtro selecionado.")
+        
+    st.markdown("---")
+    
+    st.markdown("### 📌 2. Estudantes com Incidência de Nota < 7,0 (RP) em Todas as 4 Etapas")
+    st.warning("Estudantes que apresentaram pelo menos uma disciplina abaixo de 7,0 em **cada uma das 4 etapas** (1ª, 2ª, 3ª e 4ª). Observe que parte deles já superou a dificuldade e atingiu os 28,0 pontos anuais.")
+    if not df_todas_etapas.empty:
+        df_todas_etapas['situacao_conselho'] = df_todas_etapas['rec_final_qtd'].apply(
+            lambda q: f"Em Rec. Final ({q} mat.)" if q > 0 else "Aprovado Direto (28+ pts)"
+        )
+        df_todas_etapas.index = df_todas_etapas.index + 1
+        st.dataframe(
+            df_todas_etapas[['turma', 'aluno', 'tipo_avaliacao', 'rp1', 'rp2', 'rp3', 'rp4', 'med1', 'med2', 'med3', 'med4', 'media_anual', 'situacao_conselho']].rename(columns={
+                'turma': 'Turma', 'aluno': 'Estudante', 'tipo_avaliacao': 'Modalidade',
+                'rp1': 'Mat.<7 (1ª)', 'rp2': 'Mat.<7 (2ª)', 'rp3': 'Mat.<7 (3ª)', 'rp4': 'Mat.<7 (4ª)',
+                'med1': 'Méd. 1ª', 'med2': 'Méd. 2ª', 'med3': 'Méd. 3ª', 'med4': 'Méd. 4ª',
+                'media_anual': 'Média Anual', 'situacao_conselho': 'Situação Atual'
+            }).style.format({
+                'Méd. 1ª': '{:.2f}', 'Méd. 2ª': '{:.2f}', 'Méd. 3ª': '{:.2f}',
+                'Méd. 4ª': '{:.2f}', 'Média Anual': '{:.2f}'
+            }),
+            use_container_width=True
+        )
+    else:
+        st.success("Nenhum estudante ficou em RP em todas as 4 etapas para o filtro selecionado.")
+
+# ==========================================
+# ABA 9: 👤 Análise por Aluno (Individual)
+# ==========================================
+with tabs[8]:
     st.subheader("👤 Ficha Técnica e Diagnóstico Individual do Estudante")
     
     st_lista = sorted(df_boletim_full['aluno'].unique().tolist())
@@ -791,12 +936,12 @@ with tabs[7]:
         m4_st = df_st_data['media_4'].dropna().mean() if not df_st_data['media_4'].dropna().empty else None
         
         c_st1, c_st2, c_st3, c_st4, c_st5 = st.columns(5)
-        c_st1.metric("Média 1ª Etapa", f"{m1_st:.2f}")
-        c_st2.metric("Média 2ª Etapa", f"{m2_st:.2f}", f"{m2_st - m1_st:+.2f} vs 1ª")
+        c_st1.metric("Média Final (1ª)", f"{m1_st:.2f}")
+        c_st2.metric("Média Final (2ª)", f"{m2_st:.2f}", f"{m2_st - m1_st:+.2f} vs 1ª")
         
         if m3_st is not None and m4_st is not None:
-            c_st3.metric("Média 3ª Etapa", f"{m3_st:.2f}", f"{m3_st - m2_st:+.2f} vs 2ª")
-            c_st4.metric("Média 4ª (Isolada)", f"{m4_st:.2f}", f"{m4_st - m3_st:+.2f} vs 3ª")
+            c_st3.metric("Média Final (3ª)", f"{m3_st:.2f}", f"{m3_st - m2_st:+.2f} vs 2ª")
+            c_st4.metric("Média 4ª (Sem RP)", f"{m4_st:.2f}", f"{m4_st - m3_st:+.2f} vs 3ª")
             rec_fin_cnt = df_st_data['em_rec_final'].sum()
             if aluno_busca in ALUNOS_APROVADO_RELATORIO_ANUAL:
                 c_st5.metric("Situação Anual", "Aprovado (Relatório)")
@@ -811,7 +956,7 @@ with tabs[7]:
         
         st.markdown("---")
         
-        # Gráfico comparativo de etapas
+        # Gráfico comparativo das 4 etapas
         cols_plot = ['final_1', 'final_2']
         if m3_st is not None:
             cols_plot.append('final_3')
@@ -821,7 +966,7 @@ with tabs[7]:
         fig_st_bar = px.bar(
             df_st_data, x='disciplina', y=cols_plot,
             barmode='group', text_auto='.1f',
-            title=f"Evolução por Disciplina: {aluno_busca}",
+            title=f"Evolução por Disciplina (1ª a 4ª Etapa): {aluno_busca}",
             labels={'value': 'Nota', 'variable': 'Etapa', 'disciplina': 'Disciplina'},
             color_discrete_map={'final_1': '#94A3B8', 'final_2': '#60A5FA', 'final_3': '#2563EB', 'media_4': '#1E3A8A'}
         )
@@ -845,18 +990,22 @@ with tabs[7]:
             
         df_st_data['situacao_anual'] = df_st_data.apply(status_disciplina, axis=1)
         
-        cols_tbl = ['disciplina', 'final_1', 'final_2', 'final_3', 'media_4', 'total_pontos', 'media_anual', 'situacao_anual']
+        cols_tbl = ['disciplina', 'media_1', 'rp_1', 'final_1', 'media_2', 'rp_2', 'final_2', 'media_3', 'rp_3', 'final_3', 'media_4', 'total_pontos', 'media_anual', 'situacao_anual']
         st.dataframe(
             df_st_data[cols_tbl].rename(columns={
                 'disciplina': 'Disciplina',
-                'final_1': 'Final 1ª', 'final_2': 'Final 2ª',
-                'final_3': 'Final 3ª', 'media_4': 'Média 4ª (Sem RP)',
-                'total_pontos': 'Total Pontos', 'media_anual': 'Média Anual',
+                'media_1': 'Méd 1ª', 'rp_1': 'RP 1ª', 'final_1': 'Fin 1ª',
+                'media_2': 'Méd 2ª', 'rp_2': 'RP 2ª', 'final_2': 'Fin 2ª',
+                'media_3': 'Méd 3ª', 'rp_3': 'RP 3ª', 'final_3': 'Fin 3ª',
+                'media_4': 'Méd 4ª',
+                'total_pontos': 'Total Pts', 'media_anual': 'Méd Anual',
                 'situacao_anual': 'Situação Pré-Rec. Final'
             }).style.format({
-                'Final 1ª': '{:.1f}', 'Final 2ª': '{:.1f}',
-                'Final 3ª': '{:.1f}', 'Média 4ª (Sem RP)': '{:.1f}',
-                'Total Pontos': '{:.1f}', 'Média Anual': '{:.2f}'
+                'Méd 1ª': '{:.1f}', 'RP 1ª': '{:.1f}', 'Fin 1ª': '{:.1f}',
+                'Méd 2ª': '{:.1f}', 'RP 2ª': '{:.1f}', 'Fin 2ª': '{:.1f}',
+                'Méd 3ª': '{:.1f}', 'RP 3ª': '{:.1f}', 'Fin 3ª': '{:.1f}',
+                'Méd 4ª': '{:.1f}',
+                'Total Pts': '{:.1f}', 'Méd Anual': '{:.2f}'
             }, na_rep='-'),
             hide_index=True, use_container_width=True
         )
