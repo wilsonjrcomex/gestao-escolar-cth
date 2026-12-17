@@ -2,7 +2,6 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import json
-import io
 
 st.set_page_config(
     page_title="CTH - Gestão Escolar & Resultado Final 2026",
@@ -50,11 +49,8 @@ st.markdown("""
     .main-title { font-size: 2.2rem; font-weight: 800; margin: 0; color: #FFFFFF; }
     .sub-title { font-size: 1.05rem; color: #E0E7FF; margin-top: 4px; font-weight: 400; }
     .stMetric { background-color: #F8FAFC; padding: 14px; border-radius: 10px; border: 1px solid #E2E8F0; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-    .badge-adaptado { background-color: #FEF3C7; color: #92400E; padding: 4px 10px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; border: 1px solid #FCD34D; display: inline-block; }
-    .badge-descritivo { background-color: #EDE9FE; color: #5B21B6; padding: 4px 10px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; border: 1px solid #C4B5FD; display: inline-block; }
-    .badge-relatorio-anual { background-color: #D1FAE5; color: #065F46; padding: 4px 10px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; border: 1px solid #6EE7B7; display: inline-block; }
-    .badge-cancelada { background-color: #FEE2E2; color: #991B1B; padding: 4px 10px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; border: 1px solid #FCA5A5; display: inline-block; }
-    .badge-convencional { background-color: #E0F2FE; color: #075985; padding: 4px 10px; border-radius: 20px; font-weight: 600; font-size: 0.85rem; border: 1px solid #BAE6FD; display: inline-block; }
+    .parecer-box { background-color: #F8FAFC; border-left: 5px solid #0033CC; padding: 18px 22px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); margin-top: 10px; line-height: 1.65; color: #1E293B; }
+    .parecer-box h4 { margin: 0 0 10px 0; color: #0033CC; font-size: 1.1rem; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -176,8 +172,98 @@ qtd_rf_recuperados = int(
     df_ativos[df_ativos["recup_final"].notna() & df_ativos["resultado_final"].astype(str).str.contains("APROVADO", case=False, na=False)].shape[0]
 )
 
+m1 = df_ativos["final_1"].mean()
+m2 = df_ativos["final_2"].mean()
+m3 = df_ativos["final_3"].mean()
+m4 = df_ativos["final_4"].mean()
+mf = df_ativos["media_final"].mean()
 media_periodo_val = df_ativos[col_periodo].mean()
-media_1_val = df_ativos["final_1"].mean()
+
+def fmt_1(v):
+    return f"{v:.1f}" if pd.notna(v) else "—"
+
+def fmt_delta(atual, anterior):
+    if pd.isna(atual) or pd.isna(anterior):
+        return "dados indisponíveis para comparação"
+    diff = atual - anterior
+    if diff > 0.04:
+        return f"um **avanço de +{diff:.1f} ponto(s)** em relação ao período anterior ({anterior:.1f})"
+    elif diff < -0.04:
+        return f"uma **retração de {diff:.1f} ponto(s)** em relação ao período anterior ({anterior:.1f})"
+    else:
+        return f"**estabilidade** em relação ao período anterior ({anterior:.1f})"
+
+def gerar_parecer_pedagogico():
+    recorte = f"**{turma_sel}** | **{modalidade_sel}**"
+    # Disciplinas de maior e menor média no período
+    disc_stats = df_ativos.groupby("disciplina")[col_periodo].mean().dropna().sort_values()
+    disc_atencao = disc_stats.index[0] if len(disc_stats) > 0 else "—"
+    disc_atencao_val = disc_stats.iloc[0] if len(disc_stats) > 0 else 0.0
+    disc_destaque = disc_stats.index[-1] if len(disc_stats) > 0 else "—"
+    disc_destaque_val = disc_stats.iloc[-1] if len(disc_stats) > 0 else 0.0
+
+    # Incidência de notas < 7,0 (antes da RP) por etapa
+    def alunos_abaixo(col_m):
+        if col_m not in df_ativos.columns:
+            return 0
+        return int(df_ativos[df_ativos[col_m] < 7.0]["aluno"].nunique())
+
+    if periodo_sel == "1ª Etapa":
+        n_rp = alunos_abaixo("media_1")
+        return f"""
+        <div class="parecer-box">
+            <h4>📋 Parecer Pedagógico — Diagnóstico Inicial (1ª Etapa)</h4>
+            <p><strong>Contexto da Análise ({recorte}):</strong> A 1ª Etapa estabelece a linha de base acadêmica do ano letivo de 2026, encerrando com média geral de <strong>{fmt_1(m1)}</strong>. Neste recorte diagnóstico, <strong>{n_rp} estudante(s)</strong> apresentaram ao menos uma disciplina com nota abaixo de 7,0 antes da Recuperação Paralela.</p>
+            <p><strong>Leitura por Área de Conhecimento:</strong> O melhor desempenho coletivo ocorreu em <strong>{disc_destaque} ({fmt_1(disc_destaque_val)})</strong>, enquanto o principal ponto de atenção concentrou-se em <strong>{disc_atencao} ({fmt_1(disc_atencao_val)})</strong>.</p>
+            <p><strong>Encaminhamento Pedagógico:</strong> Recomenda-se reforço contínuo nos conteúdos basilares das disciplinas de menor média, mapeamento precoce de dificuldades de aprendizagem e diálogo preventivo com as famílias dos estudantes em alerta.</p>
+        </div>
+        """
+    elif periodo_sel == "2ª Etapa":
+        n_rp = alunos_abaixo("media_2")
+        n_rp_ant = alunos_abaixo("media_1")
+        comp = fmt_delta(m2, m1)
+        return f"""
+        <div class="parecer-box">
+            <h4>📋 Parecer Pedagógico — Análise Evolutiva (2ª Etapa vs. 1ª Etapa)</h4>
+            <p><strong>Evolução do Desempenho ({recorte}):</strong> A média geral da 2ª Etapa atingiu <strong>{fmt_1(m2)}</strong>, representando {comp}. Em termos de atenção pedagógica, <strong>{n_rp} estudante(s)</strong> registraram ao menos uma nota inferior a 7,0 antes da RP (comparado a <strong>{n_rp_ant}</strong> na 1ª Etapa).</p>
+            <p><strong>Leitura por Área de Conhecimento:</strong> Destaque positivo para <strong>{disc_destaque} ({fmt_1(disc_destaque_val)})</strong>. O maior desafio permanece em <strong>{disc_atencao} ({fmt_1(disc_atencao_val)})</strong>, demandando intervenção direcionada.</p>
+            <p><strong>Encaminhamento Pedagógico:</strong> É fundamental consolidar as estratégias de recomposição da aprendizagem antes do segundo semestre, intensificando plantões de dúvidas e acompanhamentos individualizados para evitar acúmulo de lacunas.</p>
+        </div>
+        """
+    elif periodo_sel == "3ª Etapa":
+        n_rp = alunos_abaixo("media_3")
+        n_rp_ant = alunos_abaixo("media_2")
+        comp = fmt_delta(m3, m2)
+        return f"""
+        <div class="parecer-box">
+            <h4>📋 Parecer Pedagógico — Análise Evolutiva (3ª Etapa vs. 2ª Etapa)</h4>
+            <p><strong>Evolução do Desempenho ({recorte}):</strong> Na 3ª Etapa, a média geral alcançou <strong>{fmt_1(m3)}</strong>, evidenciando {comp}. O número de estudantes com nota abaixo de 7,0 antes da RP foi de <strong>{n_rp}</strong> (frente a <strong>{n_rp_ant}</strong> na 2ª Etapa).</p>
+            <p><strong>Leitura por Área de Conhecimento:</strong> <strong>{disc_destaque} ({fmt_1(disc_destaque_val)})</strong> manteve-se como referência de desempenho. Em contrapartida, <strong>{disc_atencao} ({fmt_1(disc_atencao_val)})</strong> exige atenção prioritária nesta reta pré-fechamento.</p>
+            <p><strong>Encaminhamento Pedagógico:</strong> Por preceder o encerramento anual, recomenda-se a execução de um plano intensivo de revisão, focado nos estudantes com baixo rendimento acumulado nas três primeiras etapas, reduzindo o contingente encaminhado à Recuperação Final.</p>
+        </div>
+        """
+    elif periodo_sel == "4ª Etapa":
+        n_rp = alunos_abaixo("media_4")
+        n_rp_ant = alunos_abaixo("media_3")
+        comp = fmt_delta(m4, m3)
+        return f"""
+        <div class="parecer-box">
+            <h4>📋 Parecer Pedagógico — Análise Evolutiva (4ª Etapa vs. 3ª Etapa)</h4>
+            <p><strong>Evolução do Desempenho ({recorte}):</strong> A 4ª Etapa registrou média geral de <strong>{fmt_1(m4)}</strong>, caracterizando {comp}. Antes da Recuperação Final, <strong>{n_rp} estudante(s)</strong> apresentaram nota inferior a 7,0 na etapa (em comparação a <strong>{n_rp_ant}</strong> na 3ª Etapa).</p>
+            <p><strong>Leitura por Área de Conhecimento:</strong> O maior índice de aproveitamento ocorreu em <strong>{disc_destaque} ({fmt_1(disc_destaque_val)})</strong>, enquanto <strong>{disc_atencao} ({fmt_1(disc_atencao_val)})</strong> concentrou a maior necessidade de recomposição.</p>
+            <p><strong>Encaminhamento Pedagógico:</strong> Esta etapa consolida o desempenho anual e orienta diretamente a seleção dos conteúdos para os exames de Recuperação Final, bem como o acompanhamento psicopedagógico dos casos limítrofes.</p>
+        </div>
+        """
+    else:
+        comp_anual = fmt_delta(mf, m1)
+        return f"""
+        <div class="parecer-box">
+            <h4>📋 Parecer Pedagógico — Fechamento Consolidado Anual (2026)</h4>
+            <p><strong>Síntese Executiva ({recorte}):</strong> O ano letivo de 2026 encerrou com média final consolidada de <strong>{fmt_1(mf)}</strong>, registrando {comp_anual}. Do total de <strong>{total_ativos} estudantes ativos</strong> (excluídas as <strong>{qtd_cancelados}</strong> matrículas canceladas por evasão), <strong>{qtd_aprovados} ({pct_aprov:.1f}%)</strong> obtiveram aprovação e <strong>{qtd_conselho} ({pct_conselho:.1f}%)</strong> seguem para deliberação do Conselho de Classe.</p>
+            <p><strong>Eficácia da Recuperação Final & Áreas Críticas:</strong> Foram aplicados <strong>{qtd_rf_realizados}</strong> exames de Recuperação Final, resultando em <strong>{qtd_rf_recuperados}</strong> aprovações pós-exame. No consolidado por disciplina, <strong>{disc_destaque} ({fmt_1(disc_destaque_val)})</strong> obteve o melhor resultado institucional, enquanto <strong>{disc_atencao} ({fmt_1(disc_atencao_val)})</strong> demandará planejamento curricular reforçado para o próximo ano letivo.</p>
+            <p><strong>Conformidade Pedagógica & Inclusão:</strong> Todas as médias finais de 6,8 e 6,9 foram arredondadas para 7,0 conforme deliberação institucional. Os estudantes da Educação Inclusiva com avaliação por Parecer Descritivo ou Relatório Anual encontram-se devidamente registrados como aprovados, assegurando o respeito às suas trajetórias individuais de aprendizagem.</p>
+        </div>
+        """
 
 # --- ABAS DO PAINEL ---
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
@@ -186,7 +272,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "⚠️ Conselho de Classe (Reprovados)",
     "🌟 Inclusão & Evasão",
     "📚 Disciplinas & Rec. Final",
-    "🏆 Destaques do Ano"
+    "🏆 Destaques & Atenção (4 Etapas)"
 ])
 
 # ==========================================================
@@ -201,12 +287,12 @@ with tab1:
     c3.metric("CONSELHO DE CLASSE", f"{qtd_conselho}", f"{pct_conselho:.1f}% c/ nota < 7,0", delta_color="inverse")
 
     if pd.notna(media_periodo_val):
-        if pd.notna(media_1_val) and col_periodo != "final_1":
-            diff = media_periodo_val - media_1_val
-            delta_label = f"{diff:+.2f} vs 1ª etapa"
+        if pd.notna(m1) and col_periodo != "final_1":
+            diff = media_periodo_val - m1
+            delta_label = f"{diff:+.1f} vs 1ª etapa"
         else:
             delta_label = "Base de referência" if col_periodo == "final_1" else "Média consolidada"
-        c4.metric(f"MÉDIA ({periodo_sel.upper()})", f"{media_periodo_val:.2f}", delta_label)
+        c4.metric(f"MÉDIA ({periodo_sel.upper()})", f"{media_periodo_val:.1f}", delta_label)
     else:
         c4.metric(f"MÉDIA ({periodo_sel.upper()})", "—", "Sem notas lançadas")
 
@@ -215,19 +301,13 @@ with tab1:
     st.markdown("---")
     evolucao = pd.DataFrame({
         "Período": ["1ª Etapa", "2ª Etapa", "3ª Etapa", "4ª Etapa", "Média Final"],
-        "Média": [
-            df_ativos["final_1"].mean(),
-            df_ativos["final_2"].mean(),
-            df_ativos["final_3"].mean(),
-            df_ativos["final_4"].mean(),
-            df_ativos["media_final"].mean()
-        ]
+        "Média": [m1, m2, m3, m4, mf]
     }).dropna(subset=["Média"])
 
     if not evolucao.empty:
         fig_evo = px.line(
             evolucao, x="Período", y="Média", markers=True,
-            text=evolucao["Média"].map(lambda v: f"{v:.2f}"),
+            text=evolucao["Média"].map(lambda v: f"{v:.1f}"),
             title="Evolução da Média Geral por Período (2026)",
             color_discrete_sequence=["#0033CC"]
         )
@@ -235,36 +315,8 @@ with tab1:
         fig_evo.update_layout(yaxis_range=[5.5, 10.2], height=350)
         st.plotly_chart(fig_evo, use_container_width=True)
 
-    # --- PARECER PEDAGÓGICO DINÂMICO POR PERÍODO ---
-    st.markdown("---")
-    st.subheader(f"📋 Parecer Pedagógico — {periodo_sel}")
-
-    media_txt = f"{media_periodo_val:.2f}" if pd.notna(media_periodo_val) else "sem notas lançadas"
-    pareceres = {
-        "Consolidado (Final)": (
-            f"No fechamento consolidado de 2026 (**{turma_sel}** | **{modalidade_sel}**), a média geral dos estudantes ativos é **{media_txt}**. "
-            f"Dos **{total_ativos}** estudantes ativos, **{qtd_aprovados} ({pct_aprov:.1f}%)** foram aprovados e "
-            f"**{qtd_conselho} ({pct_conselho:.1f}%)** seguem para deliberação do Conselho de Classe após os **{qtd_rf_realizados}** exames de Recuperação Final (**{qtd_rf_recuperados}** recuperados). "
-            "As médias 6,8 e 6,9 foram arredondadas para 7,0 conforme deliberação pedagógica, e os estudantes de inclusão com parecer descritivo/relatório anual estão devidamente aprovados."
-        ),
-        "1ª Etapa": (
-            f"Na **1ª Etapa**, a média geral registrada para o recorte selecionado foi **{media_txt}**. "
-            "Este período funciona como diagnóstico inicial das turmas e base de referência para acompanhar a evolução da aprendizagem ao longo do ano letivo."
-        ),
-        "2ª Etapa": (
-            f"Na **2ª Etapa**, a média geral foi **{media_txt}**. "
-            "Período estratégico para acompanhamento de lacunas de aprendizagem e reforço nas disciplinas com maior incidência de Recuperação Paralela."
-        ),
-        "3ª Etapa": (
-            f"Na **3ª Etapa**, a média geral foi **{media_txt}**. "
-            "Momento decisivo de intervenções pedagógicas direcionadas antes do fechamento anual e da realização dos exames de Recuperação Final."
-        ),
-        "4ª Etapa": (
-            f"Na **4ª Etapa**, a média geral registrada foi **{media_txt}**. "
-            "Etapa de consolidação dos conteúdos anuais e definição dos estudantes encaminhados para Recuperação Final e Conselho de Classe."
-        ),
-    }
-    st.info(pareceres[periodo_sel])
+    # Parecer Pedagógico profissional e dinâmico
+    st.markdown(gerar_parecer_pedagogico(), unsafe_allow_html=True)
 
 # ==========================================================
 # ABA 2: DIAGNÓSTICO POR TURMA
@@ -277,8 +329,9 @@ with tab2:
             alunos=("aluno", "nunique"),
             qtd_rf=("recup_final", lambda s: s.notna().sum())
         ).sort_values("media", ascending=False)
+        diag["media"] = diag["media"].round(1)
         fig_turma = px.bar(
-            diag, x="turma", y="media", text=diag["media"].map(lambda v: f"{v:.2f}"),
+            diag, x="turma", y="media", text=diag["media"].map(lambda v: f"{v:.1f}"),
             title=f"Média por Turma ({periodo_sel})",
             color="media", color_continuous_scale="Blues"
         )
@@ -286,7 +339,7 @@ with tab2:
         fig_turma.update_layout(yaxis_range=[0, 10.5])
         st.plotly_chart(fig_turma, use_container_width=True)
         st.dataframe(
-            diag.rename(columns={"turma": "Turma", "media": "Média", "alunos": "Estudantes Ativos", "qtd_rf": "Exames RF"}),
+            diag.rename(columns={"turma": "Turma", "media": "Média", "alunos": "Estudantes Ativos", "qtd_rf": "Exames RF"}).style.format({"Média": "{:.1f}"}),
             use_container_width=True, hide_index=True
         )
 
@@ -300,8 +353,10 @@ with tab3:
         st.success("Nenhum estudante reprovado para o filtro selecionado.")
     else:
         st.markdown(f"**Total de estudantes no Conselho de Classe:** `{df_rep['aluno'].nunique()}` | **Total de ocorrências por disciplina:** `{len(df_rep)}`")
+        cols_fmt = {c: "{:.1f}" for c in ["final_1", "final_2", "final_3", "final_4", "media_final", "recup_final"]}
         st.dataframe(
-            df_rep[["aluno", "turma", "disciplina", "final_1", "final_2", "final_3", "final_4", "media_final", "recup_final", "resultado_final"]],
+            df_rep[["aluno", "turma", "disciplina", "final_1", "final_2", "final_3", "final_4", "media_final", "recup_final", "resultado_final"]]
+            .style.format(cols_fmt, na_rep="—"),
             use_container_width=True, hide_index=True
         )
 
@@ -334,29 +389,65 @@ with tab5:
             media=(col_periodo, "mean"),
             qtd_rf=("recup_final", lambda s: s.notna().sum())
         ).sort_values("media", ascending=True)
+        disc["media"] = disc["media"].round(1)
         fig_disc = px.bar(
             disc, x="media", y="disciplina", orientation="h",
-            text=disc["media"].map(lambda v: f"{v:.2f}"),
+            text=disc["media"].map(lambda v: f"{v:.1f}"),
             title=f"Média por Disciplina ({periodo_sel})",
             color_discrete_sequence=["#1E3A8A"]
         )
         fig_disc.update_layout(xaxis_range=[0, 10.5], height=500)
         st.plotly_chart(fig_disc, use_container_width=True)
         st.dataframe(
-            disc.rename(columns={"disciplina": "Disciplina", "media": "Média", "qtd_rf": "Exames RF"}),
+            disc.rename(columns={"disciplina": "Disciplina", "media": "Média", "qtd_rf": "Exames RF"}).style.format({"Média": "{:.1f}"}),
             use_container_width=True, hide_index=True
         )
 
 # ==========================================================
-# ABA 6: DESTAQUES DO ANO
+# ABA 6: DESTAQUES & ATENÇÃO (ANÁLISE DAS 4 ETAPAS)
 # ==========================================================
 with tab6:
-    st.subheader("🏆 Destaques do Ano (Maiores Médias Finais)")
-    if not resumo_alunos.empty:
-        top = resumo_alunos.sort_values("media_final_aluno", ascending=False).head(20)
-        st.dataframe(
-            top[["aluno", "turma", "media_final_aluno"]].rename(columns={
-                "aluno": "Estudante", "turma": "Turma", "media_final_aluno": "Média Final"
-            }),
-            use_container_width=True, hide_index=True
+    st.subheader("🏆 Destaques & Atenção Contínua (Ciclo Completo de 4 Etapas)")
+    df_reg = df_ativos[~df_ativos["parecer_descritivo"]].copy()
+    if not df_reg.empty:
+        rp_stats = df_reg.groupby(["aluno", "turma"], as_index=False).agg(
+            media_final=("media_final", "mean"),
+            m1=("media_1", lambda s: (s < 7.0).any()),
+            m2=("media_2", lambda s: (s < 7.0).any()),
+            m3=("media_3", lambda s: (s < 7.0).any()),
+            m4=("media_4", lambda s: (s < 7.0).any()),
+            status_final=("resultado_final", lambda s: "REPROVADO (CONSELHO)" if s.astype(str).str.contains("REPROVADO", case=False, na=False).any() else "APROVADO")
         )
+        rp_stats["etapas_com_rp"] = rp_stats[["m1", "m2", "m3", "m4"]].sum(axis=1)
+        rp_stats["media_final"] = rp_stats["media_final"].round(1)
+
+        sem_rp = rp_stats[rp_stats["etapas_com_rp"] == 0].sort_values("media_final", ascending=False)
+        todas_rp = rp_stats[rp_stats["etapas_com_rp"] == 4].sort_values("media_final", ascending=True)
+
+        k1, k2 = st.columns(2)
+        k1.metric("🏅 DESTAQUES (0 Etapas em RP)", f"{len(sem_rp)}", "Nenhuma nota < 7,0 no ano")
+        k2.metric("⚠️ ATENÇÃO CONTÍNUA (4 Etapas em RP)", f"{len(todas_rp)}", "Nota < 7,0 em todas as 4 etapas", delta_color="inverse")
+
+        st.markdown("---")
+        st.markdown("### 🏅 Estudantes Destaques — Sem Recuperação em Nenhuma Etapa")
+        if sem_rp.empty:
+            st.info("Nenhum estudante sem recuperação para o filtro selecionado.")
+        else:
+            st.dataframe(
+                sem_rp[["aluno", "turma", "media_final", "status_final"]]
+                .rename(columns={"aluno": "Estudante", "turma": "Turma", "media_final": "Média Final", "status_final": "Situação Final"})
+                .style.format({"Média Final": "{:.1f}"}),
+                use_container_width=True, hide_index=True
+            )
+
+        st.markdown("---")
+        st.markdown("### ⚠️ Estudantes com Incidência de Recuperação em Todas as 4 Etapas")
+        if todas_rp.empty:
+            st.success("Nenhum estudante com nota < 7,0 em todas as 4 etapas para o filtro selecionado.")
+        else:
+            st.dataframe(
+                todas_rp[["aluno", "turma", "media_final", "status_final"]]
+                .rename(columns={"aluno": "Estudante", "turma": "Turma", "media_final": "Média Final", "status_final": "Situação Final"})
+                .style.format({"Média Final": "{:.1f}"}),
+                use_container_width=True, hide_index=True
+            )
