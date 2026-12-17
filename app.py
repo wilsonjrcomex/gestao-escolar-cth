@@ -1009,4 +1009,3 @@ with tabs[8]:
             }, na_rep='-'),
             hide_index=True, use_container_width=True
         )
-
